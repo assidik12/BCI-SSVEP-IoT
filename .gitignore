@@ -1,0 +1,22 @@
+Python
+pycache/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+
+MNE-Python data
+mne_data/
+
+IDE files
+.idea/
+.vscode/
+
+Jupyter Notebook
+.ipynb_checkpoints
+
+Data & Results
+data/
+# results/
