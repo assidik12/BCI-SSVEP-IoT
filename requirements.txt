@@ -5,3 +5,6 @@ mne
 scikit-learn
 pandas
 paho-mqtt
+pyvista
+pyvistaqt
+ipywidgets

@@ -163,4 +163,106 @@ def run_bci_simulation(snr_values, threshold):
     client.loop_stop()
     client.disconnect()
 
-run_bci_simulation(all_snr_values, optimal_threshold)
+
+# ===================================================
+# Fase 6: Analisis Sumber menggunakan Fsaverage
+# ===================================================
+print("\n\n--- Fase 6: Memulai Analisis Sumber Otak (Menggunakan Fsaverage) ---")
+
+# Langkah 6.1: Menyiapkan Path Anatomi dan Mengunduh Fsaverage
+# Kita akan menggunakan 'fsaverage', template otak standar MNE.
+# Ini lebih andal karena tidak memerlukan FreeSurfer.
+subjects_dir = sample_data_folder.parent
+subject = "fsaverage"
+
+# Baris ini akan mengunduh fsaverage secara otomatis jika belum ada.
+print("Memastikan anatomi fsaverage tersedia...")
+mne.datasets.fetch_fsaverage(subjects_dir=subjects_dir, verbose=False)
+print("Anatomi Fsaverage siap.")
+
+# Langkah 6.2: Menghitung Forward Solution
+print("Membuat model konduktivitas kepala (BEM) untuk fsaverage...")
+# Membuat model BEM (Boundary Element Model) untuk fsaverage
+model = mne.make_bem_model(subject=subject, ico=4, subjects_dir=subjects_dir)
+bem_sol = mne.make_bem_solution(model)
+
+print("Membuat source space untuk fsaverage...")
+# Membuat model sumber (source space) di korteks fsaverage
+src = mne.setup_source_space(subject, spacing='oct6', subjects_dir=subjects_dir, add_dist=False)
+
+# PENTING: Gunakan transformasi standar 'fsaverage' karena kita menggunakan
+# model otak template, bukan MRI spesifik subjek 'sample'.
+trans = 'fsaverage'
+
+print("Membuat forward solution...")
+forward = mne.make_forward_solution(
+    epochs.info,
+    trans=trans,
+    src=src,
+    bem=bem_sol,
+    eeg=True,
+    mindist=5.0,
+    n_jobs=1,
+    verbose=False
+)
+
+# Langkah 6.3: Menyiapkan 'Inverse Operator'
+print("Menghitung matriks kovarians noise dari baseline...")
+noise_cov = mne.compute_covariance(epochs, tmax=0.0, method=['shrunk', 'empirical'], verbose=False)
+inverse_operator = mne.minimum_norm.make_inverse_operator(epochs.info, forward, noise_cov, loose=0.2, depth=0.8, verbose=False)
+print("Inverse operator berhasil dibuat.")
+
+# Langkah 6.4: Menerapkan Inverse Solution pada Data SSVEP (Tidak Berubah)
+evoked_ssvep = epochs['ssvep_stim'].average()
+method = "dSPM"
+snr = 3.0
+lambda2 = 1.0 / snr ** 2
+
+# Langkah 6.5: Analisis Frekuensi di Source Space & Visualisasi
+print("\nMemvisualisasikan sumber aktivitas 12 Hz di otak...")
+freqs = np.array([TARGET_FREQ])
+
+# Fungsi ini mengembalikan data power dari waktu ke waktu (multi-dimensi)
+stc_power_data, _ = mne.minimum_norm.source_induced_power(
+    epochs['ssvep_stim'],
+    inverse_operator=inverse_operator,
+    freqs=freqs,
+    lambda2=lambda2,
+    method=method,
+    n_cycles=5,
+    n_jobs=-1,
+    verbose=False
+)
+
+print("Menghitung rata-rata power di sepanjang waktu...")
+# .squeeze() untuk menghilangkan dimensi yang tidak perlu
+# .mean(axis=-1) untuk merata-ratakan dimensi terakhir (waktu)
+power_avg_over_time = stc_power_data.squeeze().mean(axis=-1)
+
+
+# Bungkus hasil rata-rata ke dalam objek SourceEstimate untuk plotting
+print("Membungkus hasil data ke dalam objek SourceEstimate...")
+vertices = [s['vertno'] for s in src]
+stc_to_plot = mne.SourceEstimate(
+    power_avg_over_time[:, np.newaxis],  # Tambahkan dimensi waktu dummy
+    vertices=vertices,
+    tmin=0.0,
+    tstep=1.0,  # Dummy tstep
+    subject=subject
+)
+
+print("Membuat plot visualisasi...")
+brain_plot = stc_to_plot.plot(
+    subject=subject,
+    subjects_dir=subjects_dir,
+    surface='inflated',
+    hemi='both',
+    time_label=f'Power at {TARGET_FREQ} Hz',
+    views=['lat', 'med'],
+    initial_time=0,
+    size=(800, 600)
+)
+print("Visualisasi selesai")
+
+# publish the simulation with all SNR values and the optimal threshold
+# run_bci_simulation(all_snr_values, optimal_threshold)
